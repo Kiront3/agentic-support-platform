@@ -14,7 +14,8 @@ COPY requirements.lock .
 RUN pip install --require-hashes -r requirements.lock
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-deps .
+# La imagen final no necesita gestor de paquetes: se quita pip del venv (menos superficie de ataque).
+RUN pip install --no-deps . && pip uninstall -y pip
 
 FROM ${PYTHON_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="agentic-support-platform" \
@@ -24,7 +25,10 @@ ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ASP_KB_DOCS_DIR=/app/data/kb
-RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
+# Parches de seguridad del sistema, sin pip en la imagen final y usuario sin privilegios.
+RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall -y pip \
+    && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
 WORKDIR /app
 COPY --from=build /opt/venv /opt/venv
 COPY --chown=root:root data ./data

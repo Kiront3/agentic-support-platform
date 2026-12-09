@@ -52,6 +52,9 @@ jobs:
 
   secrets-scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read    # gitleaks lista los commits del PR para escanearlos
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }

@@ -24,6 +24,9 @@ Requisitos externos: PostgreSQL 16+ con la extensión `vector` (RDS, Cloud SQL, 
 CloudNativePG), LiteLLM (chart oficial) y un OTel Collector. Ajuste `networkPolicy.*` a sus CIDR y
 namespaces.
 
+**Publicar una imagen**: el pipeline construye y escanea en cada push, pero solo publica en GHCR
+(con SBOM, provenance y firma) cuando se crea un tag: `git tag v0.1.0 && git push origin v0.1.0`.
+
 **Verificar la firma** antes de desplegar (o haga cumplir la verificación con Kyverno o Sigstore Policy Controller):
 ```bash
 cosign verify ghcr.io/su-org/asp@sha256:... \

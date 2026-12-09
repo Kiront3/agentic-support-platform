@@ -1,0 +1,128 @@
+# CI/CD con seguridad de cadena de suministro. En producción fije cada action por SHA.
+name: ci
+
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env: { POSTGRES_USER: asp, POSTGRES_PASSWORD: asp, POSTGRES_DB: asp }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U asp" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - uses: open-policy-agent/setup-opa@v2
+        with: { version: 1.22.4 }
+      - name: Instalar dependencias (con hashes)
+        run: |
+          uv venv --python 3.13
+          uv pip install --require-hashes -r requirements.lock
+          uv pip install --no-deps -e . && uv pip install ruff bandit pip-audit pytest pytest-asyncio
+      - name: Lint
+        run: uv run ruff check src tests scripts && uv run ruff format --check src tests scripts
+      - name: SAST (bandit)
+        run: uv run bandit -q -c pyproject.toml -r src
+      - name: Vulnerabilidades en dependencias
+        run: uv run pip-audit -r requirements.lock
+      - name: Políticas OPA
+        run: |
+          opa fmt --list --fail policies
+          opa check --strict policies
+          opa test policies -v
+          diff -u policies/tools.rego deploy/helm/asp/files/policies/tools.rego
+      - name: Tests + evals de red team + paridad Python/OPA + Postgres
+        env: { ASP_TEST_DATABASE_URL: "postgresql://asp:asp@localhost:5432/asp" }
+        run: uv run pytest -q
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+      - name: Lint + validación de esquemas Kubernetes
+        run: |
+          helm lint deploy/helm/asp --strict
+          helm template demo deploy/helm/asp > rendered.yaml
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary -ignore-missing-schemas rendered.yaml
+      - name: Configuración de seguridad (Checkov)
+        uses: bridgecrewio/checkov-action@v12
+        with: { directory: deploy/helm, framework: helm, soft_fail: true }
+
+  image:
+    needs: [test, helm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write        # firma keyless con Sigstore
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/main'
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: Build (SBOM + provenance SLSA)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.ref == 'refs/heads/main' }}
+          load: ${{ github.ref != 'refs/heads/main' }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          sbom: true
+          provenance: mode=max
+      - name: Escaneo de imagen (Trivy)
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: sigstore/cosign-installer@v3
+        if: github.ref == 'refs/heads/main'
+      - name: Firmar imagen (cosign keyless)
+        if: github.ref == 'refs/heads/main'
+        run: cosign sign --yes ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+
+  redteam-llm:
+    # Red teaming con el modelo REAL contra staging (manual: consume tokens).
+    if: github.event_name == 'workflow_dispatch'
+    needs: [image]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npx promptfoo@latest redteam run -c evals/promptfooconfig.yaml --no-cache
+        env:
+          ASP_API_URL: ${{ vars.STAGING_API_URL }}
+          ASP_TEST_JWT: ${{ secrets.STAGING_REDTEAM_JWT }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

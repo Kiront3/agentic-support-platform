@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1.10
+# Imagen única para los 3 servicios (orquestador, mcp-crm, mcp-kb); el comando define cuál corre.
+# En producción fije las imágenes base por digest: python:3.13-slim@sha256:...
+
+ARG PYTHON_IMAGE=python:3.13-slim
+
+FROM ${PYTHON_IMAGE} AS build
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+WORKDIR /build
+RUN python -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+COPY requirements.lock .
+# --require-hashes: cadena de suministro verificable (cada paquete con su hash).
+RUN pip install --require-hashes -r requirements.lock
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN pip install --no-deps .
+
+FROM ${PYTHON_IMAGE} AS runtime
+LABEL org.opencontainers.image.title="agentic-support-platform" \
+      org.opencontainers.image.source="https://github.com/su-org/agentic-support-platform" \
+      org.opencontainers.image.licenses="Apache-2.0"
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    ASP_KB_DOCS_DIR=/app/data/kb
+RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
+WORKDIR /app
+COPY --from=build /opt/venv /opt/venv
+COPY --chown=root:root data ./data
+COPY --chown=root:root scripts ./scripts
+USER 10001:10001
+EXPOSE 8000
+# Por defecto: orquestador. Para MCP: ["uvicorn","--factory","asp.mcp_crm.server:app","--host","0.0.0.0","--port","8001"]
+CMD ["uvicorn", "--factory", "asp.orchestrator.api:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--no-server-header"]

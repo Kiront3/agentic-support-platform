@@ -1,0 +1,36 @@
+{{- if and .Values.kb.ingestJob.enabled (eq .Values.kb.backend "pgvector") }}
+# Ingesta de la base de conocimiento en cada install/upgrade (con escaneo anti-inyección).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "asp.fullname" . }}-kb-ingest-{{ .Release.Revision }}
+  labels: {{- include "asp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kb-ingest
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {{- include "asp.labels" . | nindent 8 }}
+        app.kubernetes.io/component: kb-ingest
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "asp.fullname" . }}-mcp-kb
+      automountServiceAccountToken: false
+      securityContext: {{- include "asp.podSecurity" . | nindent 8 }}
+      containers:
+        - name: ingest
+          image: {{ include "asp.image" . }}
+          args: ["python", "-m", "asp.mcp_kb.ingest"]
+          envFrom:
+            - configMapRef: { name: {{ include "asp.fullname" . }}-config }
+            - secretRef: { name: {{ include "asp.secretName" . }} }
+          securityContext: {{- include "asp.containerSecurity" . | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

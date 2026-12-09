@@ -1,0 +1,64 @@
+{{- range $s := list (dict "name" "mcp-crm" "module" "asp.mcp_crm.server:app" "port" 8001 "values" $.Values.mcpCrm)
+                     (dict "name" "mcp-kb" "module" "asp.mcp_kb.server:app" "port" 8002 "values" $.Values.mcpKb) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "asp.fullname" $ }}-{{ $s.name }}
+  labels: {{- include "asp.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $s.name }}
+spec:
+  replicas: {{ $s.values.replicas }}
+  selector:
+    matchLabels: {{- include "asp.selector" (dict "root" $ "component" $s.name) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "asp.labels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $s.name }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "asp.fullname" $ }}-{{ $s.name }}
+      automountServiceAccountToken: false
+      securityContext: {{- include "asp.podSecurity" $ | nindent 8 }}
+      containers:
+        - name: {{ $s.name }}
+          image: {{ include "asp.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["uvicorn", "--factory", {{ $s.module | quote }}, "--host", "0.0.0.0", "--port", {{ $s.port | quote }},
+                 "--no-server-header"]
+          ports: [{ name: http, containerPort: {{ $s.port }} }]
+          envFrom:
+            - configMapRef: { name: {{ include "asp.fullname" $ }}-config }
+            - secretRef: { name: {{ include "asp.secretName" $ }} }
+          securityContext: {{- include "asp.containerSecurity" $ | nindent 12 }}
+          resources: {{- toYaml $s.values.resources | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes:
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 32Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "asp.fullname" $ }}-{{ $s.name }}
+  labels: {{- include "asp.labels" $ | nindent 4 }}
+spec:
+  selector: {{- include "asp.selector" (dict "root" $ "component" $s.name) | nindent 4 }}
+  ports: [{ name: http, port: {{ $s.port }}, targetPort: http }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "asp.fullname" $ }}-{{ $s.name }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {{- include "asp.selector" (dict "root" $ "component" $s.name) | nindent 6 }}
+{{- end }}

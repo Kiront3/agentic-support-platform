@@ -1,0 +1,10 @@
+{
+  "limits": {
+    "refund_auto_approve_limit": 500,
+    "refund_hard_limit": 5000,
+    "max_tool_calls_per_turn": 8
+  },
+  "kill_switch": {
+    "disabled_agents": []
+  }
+}

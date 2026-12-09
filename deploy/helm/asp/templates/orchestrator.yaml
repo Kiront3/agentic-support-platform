@@ -1,0 +1,117 @@
+{{- $c := "orchestrator" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "asp.fullname" . }}-{{ $c }}
+  labels: {{- include "asp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $c }}
+spec:
+  {{- if not .Values.orchestrator.autoscaling.enabled }}
+  replicas: {{ .Values.orchestrator.replicas }}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "asp.selector" (dict "root" . "component" $c) | nindent 6 }}
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: {{- include "asp.labels" . | nindent 8 }}
+        app.kubernetes.io/component: {{ $c }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "asp.fullname" . }}-{{ $c }}
+      automountServiceAccountToken: false
+      securityContext: {{- include "asp.podSecurity" . | nindent 8 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "asp.selector" (dict "root" . "component" $c) | nindent 14 }}
+      containers:
+        - name: orchestrator
+          image: {{ include "asp.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["uvicorn", "--factory", "asp.orchestrator.api:app", "--host", "0.0.0.0", "--port", "8000",
+                 "--proxy-headers", "--no-server-header"]
+          ports: [{ name: http, containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: {{ include "asp.fullname" . }}-config }
+            - secretRef: { name: {{ include "asp.secretName" . }} }
+          securityContext: {{- include "asp.containerSecurity" . | nindent 12 }}
+          resources: {{- toYaml .Values.orchestrator.resources | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+        # OPA como sidecar: decisiones en localhost (<1 ms) y política recargada en caliente (--watch).
+        - name: opa
+          image: {{ .Values.opa.image }}
+          args: ["run", "--server", "--addr", "127.0.0.1:8181", "--watch", "--log-format", "json",
+                 "--disable-telemetry", "/policies/tools.rego", "/policies/data.json"]
+          securityContext: {{- include "asp.containerSecurity" . | nindent 12 }}
+          resources: {{- toYaml .Values.opa.resources | nindent 12 }}
+          volumeMounts: [{ name: opa-policy, mountPath: /policies, readOnly: true }]
+      volumes:
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 64Mi }
+        - name: opa-policy
+          configMap: { name: {{ include "asp.fullname" . }}-opa-policy }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "asp.fullname" . }}-{{ $c }}
+  labels: {{- include "asp.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "asp.selector" (dict "root" . "component" $c) | nindent 4 }}
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "asp.fullname" . }}-{{ $c }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {{- include "asp.selector" (dict "root" . "component" $c) | nindent 6 }}
+{{- if .Values.orchestrator.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "asp.fullname" . }}-{{ $c }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ include "asp.fullname" . }}-{{ $c }} }
+  minReplicas: {{ .Values.orchestrator.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.orchestrator.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ .Values.orchestrator.autoscaling.targetCPU }} } }
+{{- end }}
+{{- if .Values.orchestrator.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "asp.fullname" . }}
+  labels: {{- include "asp.labels" . | nindent 4 }}
+  annotations: {{- toYaml .Values.orchestrator.ingress.annotations | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.orchestrator.ingress.className }}
+  tls:
+    - hosts: [{{ .Values.orchestrator.ingress.host | quote }}]
+      secretName: {{ .Values.orchestrator.ingress.tlsSecret }}
+  rules:
+    - host: {{ .Values.orchestrator.ingress.host | quote }}
+      http:
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend: { service: { name: {{ include "asp.fullname" . }}-{{ $c }}, port: { name: http } } }
+{{- end }}

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: asp
+description: Plataforma de soporte multiagente (LangGraph + MCP) con seguridad por capas
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [ai-agents, mcp, langgraph, opa]

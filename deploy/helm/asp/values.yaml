@@ -1,0 +1,95 @@
+# Valores por defecto: seguros para producción. Ajuste imagen, dominios y secretos.
+
+image:
+  repository: ghcr.io/su-org/asp
+  tag: ""                 # por defecto .Chart.AppVersion; en prod use digest (image.digest)
+  digest: ""              # sha256:... (firmado con cosign en CI)
+  pullPolicy: IfNotPresent
+
+environment: prod
+logLevel: INFO
+
+llm:
+  provider: gateway       # gateway | mock
+  baseUrl: http://litellm.litellm.svc.cluster.local:4000/v1
+  supervisorModel: supervisor
+  workerModel: worker
+
+auth:
+  jwtJwksUrl: https://login.su-idp.com/.well-known/jwks.json
+  jwtIssuer: https://login.su-idp.com/
+  jwtAudience: asp-api
+  jwtAlgorithms: '["RS256"]'
+
+limits:
+  maxInputChars: 4000
+  maxAgentHops: 4
+  maxToolCallsPerTurn: 8
+  rateLimitPerMinute: 30
+  refundAutoApproveLimit: 500
+  refundHardLimit: 5000
+
+# Kill switch: agentes deshabilitados al instante (OPA recarga la política con --watch).
+killSwitch:
+  disabledAgents: []
+
+kb:
+  backend: pgvector
+  embeddingsProvider: gateway
+  embeddingsModel: embeddings
+  embeddingsDim: 384
+  ingestJob:
+    enabled: true
+
+otel:
+  endpoint: http://otel-collector.observability.svc.cluster.local:4318
+
+# Secretos: NO ponga valores aquí. Use un Secret existente o External Secrets Operator.
+# Claves esperadas: ASP_DATABASE_URL, ASP_LLM_API_KEY, ASP_MCP_SERVICE_TOKEN, ASP_MCP_ACCEPTED_TOKENS
+secrets:
+  existingSecret: asp-secrets
+externalSecrets:
+  enabled: false
+  secretStoreRef: { name: vault-backend, kind: ClusterSecretStore }
+  remoteKey: asp/prod
+
+orchestrator:
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 384Mi }
+    limits: { cpu: "1", memory: 768Mi }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPU: 70 }
+  ingress:
+    enabled: true
+    className: nginx
+    host: soporte-api.su-dominio.com
+    tlsSecret: soporte-api-tls
+    annotations:
+      nginx.ingress.kubernetes.io/limit-rps: "10"
+      nginx.ingress.kubernetes.io/proxy-body-size: 64k
+
+mcpCrm:
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { cpu: 500m, memory: 384Mi }
+
+mcpKb:
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+
+opa:
+  image: openpolicyagent/opa:1.22.4-static
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 250m, memory: 128Mi }
+
+networkPolicy:
+  enabled: true
+  ingressControllerNamespace: ingress-nginx
+  # Destinos externos al namespace (CIDR o selectores). Ajuste a su Postgres administrado y LiteLLM.
+  postgresCidr: 10.0.0.0/8
+  litellmNamespace: litellm
+  observabilityNamespace: observability

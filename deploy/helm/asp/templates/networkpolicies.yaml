@@ -1,0 +1,84 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+# 1) Denegar todo por defecto (entrada y salida) para los pods de esta release.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "asp.fullname" . }}-default-deny
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }} }
+  policyTypes: [Ingress, Egress]
+---
+# 2) DNS para todos.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "asp.fullname" . }}-allow-dns
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }} }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+---
+# 3) Orquestador: entra solo desde el ingress; sale a MCP, Postgres, LiteLLM y OTel.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "asp.fullname" . }}-orchestrator
+spec:
+  podSelector:
+    matchLabels: {{- include "asp.selector" (dict "root" . "component" "orchestrator") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $np.ingressControllerNamespace }} } }
+      ports: [{ port: 8000 }]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {{- include "asp.selector" (dict "root" . "component" "mcp-crm") | nindent 14 }}
+      ports: [{ port: 8001 }]
+    - to:
+        - podSelector:
+            matchLabels: {{- include "asp.selector" (dict "root" . "component" "mcp-kb") | nindent 14 }}
+      ports: [{ port: 8002 }]
+    - to: [{ ipBlock: { cidr: {{ $np.postgresCidr }} } }]
+      ports: [{ port: 5432 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $np.litellmNamespace }} } } }]
+      ports: [{ port: 4000 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $np.observabilityNamespace }} } } }]
+      ports: [{ port: 4318 }]
+{{- range $s := list (dict "name" "mcp-crm" "port" 8001 "db" false) (dict "name" "mcp-kb" "port" 8002 "db" true) (dict "name" "kb-ingest" "port" 0 "db" true) }}
+---
+# 4) {{ $s.name }}: {{ if $s.port }}solo acepta tráfico del orquestador{{ else }}job sin tráfico entrante{{ end }}.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "asp.fullname" $ }}-{{ $s.name }}
+spec:
+  podSelector:
+    matchLabels: {{- include "asp.selector" (dict "root" $ "component" $s.name) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- if $s.port }}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "asp.selector" (dict "root" $ "component" "orchestrator") | nindent 14 }}
+      ports: [{ port: {{ $s.port }} }]
+  {{- end }}
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $np.observabilityNamespace }} } } }]
+      ports: [{ port: 4318 }]
+    {{- if $s.db }}
+    - to: [{ ipBlock: { cidr: {{ $np.postgresCidr }} } }]
+      ports: [{ port: 5432 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $np.litellmNamespace }} } } }]
+      ports: [{ port: 4000 }]  # embeddings
+    {{- end }}
+{{- end }}
+{{- end }}

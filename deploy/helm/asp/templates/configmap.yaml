@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "asp.fullname" . }}-config
+  labels: {{- include "asp.labels" . | nindent 4 }}
+data:
+  ASP_ENVIRONMENT: {{ .Values.environment | quote }}
+  ASP_LOG_LEVEL: {{ .Values.logLevel | quote }}
+  ASP_LLM_PROVIDER: {{ .Values.llm.provider | quote }}
+  ASP_LLM_BASE_URL: {{ .Values.llm.baseUrl | quote }}
+  ASP_LLM_MODEL_SUPERVISOR: {{ .Values.llm.supervisorModel | quote }}
+  ASP_LLM_MODEL_WORKER: {{ .Values.llm.workerModel | quote }}
+  ASP_JWT_JWKS_URL: {{ .Values.auth.jwtJwksUrl | quote }}
+  ASP_JWT_ISSUER: {{ .Values.auth.jwtIssuer | quote }}
+  ASP_JWT_AUDIENCE: {{ .Values.auth.jwtAudience | quote }}
+  ASP_JWT_ALGORITHMS: {{ .Values.auth.jwtAlgorithms | quote }}
+  ASP_MCP_CRM_URL: "http://{{ include "asp.fullname" . }}-mcp-crm:8001/mcp"
+  ASP_MCP_KB_URL: "http://{{ include "asp.fullname" . }}-mcp-kb:8002/mcp"
+  ASP_MCP_ALLOWED_HOSTS: '["{{ include "asp.fullname" . }}-mcp-crm:*","{{ include "asp.fullname" . }}-mcp-kb:*","localhost:*","127.0.0.1:*"]'
+  ASP_POLICY_ENGINE: "opa"
+  ASP_OPA_URL: "http://127.0.0.1:8181/v1/data/asp/tools/decision"
+  ASP_KB_BACKEND: {{ .Values.kb.backend | quote }}
+  ASP_EMBEDDINGS_PROVIDER: {{ .Values.kb.embeddingsProvider | quote }}
+  ASP_EMBEDDINGS_MODEL: {{ .Values.kb.embeddingsModel | quote }}
+  ASP_EMBEDDINGS_DIM: {{ .Values.kb.embeddingsDim | quote }}
+  ASP_MAX_INPUT_CHARS: {{ .Values.limits.maxInputChars | quote }}
+  ASP_MAX_AGENT_HOPS: {{ .Values.limits.maxAgentHops | quote }}
+  ASP_MAX_TOOL_CALLS_PER_TURN: {{ .Values.limits.maxToolCallsPerTurn | quote }}
+  ASP_RATE_LIMIT_PER_MINUTE: {{ .Values.limits.rateLimitPerMinute | quote }}
+  ASP_REFUND_AUTO_APPROVE_LIMIT: {{ .Values.limits.refundAutoApproveLimit | quote }}
+  ASP_REFUND_HARD_LIMIT: {{ .Values.limits.refundHardLimit | quote }}
+  ASP_OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.otel.endpoint | quote }}
+---
+# Política OPA + datos. Los límites salen de values.yaml para que Python y OPA coincidan.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "asp.fullname" . }}-opa-policy
+  labels: {{- include "asp.labels" . | nindent 4 }}
+data:
+  tools.rego: |-
+{{ .Files.Get "files/policies/tools.rego" | indent 4 }}
+  data.json: |-
+    {{- dict "limits" (dict "refund_auto_approve_limit" .Values.limits.refundAutoApproveLimit "refund_hard_limit" .Values.limits.refundHardLimit "max_tool_calls_per_turn" .Values.limits.maxToolCallsPerTurn) "kill_switch" (dict "disabled_agents" .Values.killSwitch.disabledAgents) | toPrettyJson | nindent 4 }}

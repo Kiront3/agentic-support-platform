@@ -1,0 +1,48 @@
+# LiteLLM: gateway único hacia los proveedores de modelos.
+# El código solo conoce los alias "supervisor", "worker" y "embeddings"; aquí se decide qué
+# modelo real hay detrás, con fallbacks, límites y control de costos. Ajuste los nombres a los
+# modelos vigentes de cada proveedor.
+model_list:
+  - model_name: supervisor            # razonamiento y ruteo: modelo fuerte
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      max_tokens: 1024
+  - model_name: worker                # agentes especialistas: modelo rápido y económico
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      max_tokens: 1024
+  - model_name: worker-fallback
+    litellm_params:
+      model: openai/gpt-5-mini        # ejemplo: reemplace por el modelo vigente
+      api_key: os.environ/OPENAI_API_KEY
+  - model_name: worker-local          # soberanía de datos: modelo abierto en vLLM/Ollama on-prem
+    litellm_params:
+      model: hosted_vllm/Qwen/Qwen3-32B-Instruct
+      api_base: http://vllm:8000/v1
+  - model_name: embeddings
+    litellm_params:
+      model: openai/text-embedding-3-small
+      api_key: os.environ/OPENAI_API_KEY
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 2
+  timeout: 60
+  fallbacks:
+    - supervisor: ["worker-fallback"]
+    - worker: ["worker-fallback"]
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 60
+  # Trazas hacia el mismo OTel Collector que el resto de la plataforma
+  callbacks: ["otel"]
+  # No registrar prompts/respuestas completos en los logs del gateway (privacidad)
+  turn_off_message_logging: true
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # Presupuesto y límites por llave virtual: cree llaves por equipo/servicio con
+  #   POST /key/generate {"max_budget": 200, "budget_duration": "30d", "rpm_limit": 120}

@@ -1,0 +1,10 @@
+Plataforma de soporte multiagente desplegada ({{ .Release.Name }}).
+
+1. Verifique que el namespace aplique Pod Security "restricted":
+   kubectl label ns {{ .Release.Namespace }} pod-security.kubernetes.io/enforce=restricted --overwrite
+2. Estado:  kubectl get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+3. Kill switch de un agente (sin redeploy):
+   helm upgrade {{ .Release.Name }} <chart> --reuse-values --set 'killSwitch.disabledAgents={account}'
+{{- if .Values.orchestrator.ingress.enabled }}
+4. API: https://{{ .Values.orchestrator.ingress.host }}/v1/chat
+{{- end }}

@@ -1,0 +1,11 @@
+{
+  "customers": {
+    "C-001": {"id": "C-001", "name": "Ana Martínez", "email": "ana.martinez@example.com", "plan": "Premium", "status": "activo", "since": "2023-02-14"},
+    "C-002": {"id": "C-002", "name": "Luis Pérez", "email": "luis.perez@example.com", "plan": "Básico", "status": "activo", "since": "2024-09-03"}
+  },
+  "orders": {
+    "O-1001": {"id": "O-1001", "customer_id": "C-001", "item": "Audífonos inalámbricos NX-200", "total": 1299.0, "currency": "MXN", "status": "entregado", "delivered_at": "2026-11-10", "refunded": 0.0},
+    "O-1002": {"id": "O-1002", "customer_id": "C-001", "item": "Funda para laptop 14\"", "total": 349.0, "currency": "MXN", "status": "en_transito", "eta": "2026-11-24", "refunded": 0.0},
+    "O-2001": {"id": "O-2001", "customer_id": "C-002", "item": "Laptop UltraBook 14", "total": 18999.0, "currency": "MXN", "status": "entregado", "delivered_at": "2026-11-02", "refunded": 0.0}
+  }
+}
